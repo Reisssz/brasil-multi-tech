@@ -56,6 +56,7 @@ export default async function AdminPedidoDetalhe({ params }: { params: Promise<{
     frete_nome?: string;
     frete_prazo_dias?: number;
     frete_valor?: number;
+    retirada_loja?: boolean;
   } | null;
 
   const itens = (pedido.items ?? []) as Array<{
@@ -70,7 +71,8 @@ export default async function AdminPedidoDetalhe({ params }: { params: Promise<{
   const acaoAtualizarStatus = atualizarStatusPedido.bind(null, pedido.id);
   const acaoGerarEtiqueta = gerarEtiquetaDoPedido.bind(null, pedido.id);
   const acaoRastreioManual = salvarRastreioManual.bind(null, pedido.id);
-  const aceitaRastreioManual = envio !== null || ["paid", "preparing", "shipped"].includes(pedido.status);
+  const retiradaNaLoja = endereco?.retirada_loja === true;
+  const aceitaRastreioManual = !retiradaNaLoja && (envio !== null || ["paid", "preparing", "shipped"].includes(pedido.status));
 
   return (
     <div className="mx-auto max-w-3xl px-4 sm:px-6 py-10">
@@ -88,7 +90,9 @@ export default async function AdminPedidoDetalhe({ params }: { params: Promise<{
       </Secao>
 
       <Secao titulo="Endereço de entrega">
-        {endereco ? (
+        {retiradaNaLoja ? (
+          <Linha label="Entrega" valor="Retirada na loja (grátis)" />
+        ) : endereco ? (
           <>
             <Linha
               label="Endereço"
@@ -143,7 +147,12 @@ export default async function AdminPedidoDetalhe({ params }: { params: Promise<{
       </Secao>
 
       <Secao titulo="Envio">
-        {envio ? (
+        {retiradaNaLoja ? (
+          <p className="text-sm text-muted">
+            Pedido para retirada na loja — não precisa de etiqueta. Avise o cliente quando estiver pronto e marque como
+            &quot;Entregue&quot; após a retirada.
+          </p>
+        ) : envio ? (
           <>
             <Linha label="Status" valor={envio.status === "manual" ? "Informado manualmente" : envio.status} />
             <Linha label="Rastreio" valor={envio.tracking_code ?? "Aguardando código"} />

@@ -6,6 +6,8 @@ import { revalidatePath } from "next/cache";
 import { buildCatalogo, calcularOfertas, type OfferType, type RespostasEstimativa } from "@/lib/trade-in/pricing";
 import { enviarEmailInstrucoesEnvio } from "@/lib/email/vender-instrucoes-envio";
 import { enviarEmailContrato } from "@/lib/email/vender-contrato";
+import { escaparHtml, notificarAdmins } from "@/lib/notificacoes/telegram";
+import { formatBRL } from "@/lib/pricing";
 
 type EnviarSolicitacaoInput = RespostasEstimativa & {
   category: string;
@@ -107,6 +109,17 @@ export async function enviarSolicitacao(
     }
     return { error: "Não foi possível enviar sua solicitação. Tente novamente." };
   }
+
+  const aparelho = `${input.brand} ${input.model}${input.storageGb ? ` ${input.storageGb}GB` : ""}${input.color ? ` · ${input.color}` : ""}`;
+  await notificarAdmins(
+    [
+      "📱 <b>Nova avaliação de aparelho</b>",
+      escaparHtml(aparelho),
+      `Valor ofertado: <b>${formatBRL(valorEscolhidoCents)}</b>`,
+      `Cliente: ${escaparHtml(input.contactName)} · ${escaparHtml(input.contactPhone)}`,
+      `<a href="${process.env.NEXT_PUBLIC_SITE_URL}/admin/vender">Abrir no painel</a>`,
+    ].join("\n")
+  );
 
   revalidatePath("/vender/formulario");
   return { id: data.id };
@@ -326,6 +339,45 @@ export async function registrarRastreioCorreios(id: string, codigo: string): Pro
   if (error) {
     console.error("[vender/formulario] falha ao salvar rastreio:", error.message);
     return { error: "Não foi possível salvar o rastreio. Atualize as migrações do Supabase e tente novamente." };
+  }
+
+  revalidatePath("/vender/formulario");
+  revalidatePath("/admin/vender");
+  return {};
+}
+
+/**
+ * Exclui a solicitação e a foto do documento a pedido do próprio cliente, pra
+ * ele poder refazer a avaliação. Só antes do aparelho ser enviado/entregue —
+ * depois disso o registro é necessário para análise e pagamento.
+ */
+export async function excluirSolicitacao(id: string): Promise<{ error?: string }> {
+  const resultado = await buscarSolicitacaoPropria(id);
+  if ("erro" in resultado) return { error: resultado.erro };
+  const s = resultado.solicitacao;
+
+  const podeExcluir = s.status !== "concluido" && (!s.process_stage || s.process_stage === "awaiting_shipment");
+  if (!podeExcluir) {
+    return { error: "Seu aparelho já está a caminho ou em análise. Fale com a loja pelo WhatsApp para cancelar." };
+  }
+
+  const supabaseAdmin = createAdminClient();
+  const pasta = `${s.user_id}/${s.id}`;
+  const { data: arquivos } = await supabaseAdmin.storage.from("documentos-venda").list(pasta);
+  if (arquivos && arquivos.length > 0) {
+    const { error: erroStorage } = await supabaseAdmin.storage
+      .from("documentos-venda")
+      .remove(arquivos.map((a) => `${pasta}/${a.name}`));
+    if (erroStorage) {
+      console.error("[vender/formulario] falha ao excluir documento:", erroStorage.message);
+      return { error: "Não foi possível excluir seus dados agora. Tente novamente." };
+    }
+  }
+
+  const { error } = await supabaseAdmin.from("trade_in_requests").delete().eq("id", s.id).eq("user_id", s.user_id);
+  if (error) {
+    console.error("[vender/formulario] falha ao excluir solicitação:", error.message);
+    return { error: "Não foi possível excluir seus dados agora. Tente novamente." };
   }
 
   revalidatePath("/vender/formulario");

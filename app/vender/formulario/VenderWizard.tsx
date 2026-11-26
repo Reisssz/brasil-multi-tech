@@ -20,6 +20,7 @@ import {
   definirRecebimento,
   enviarDocumentoIdentidade,
   enviarSolicitacao,
+  excluirSolicitacao,
   registrarRastreioCorreios,
   type MetodoEnvioTradeIn,
 } from "./actions";
@@ -160,6 +161,12 @@ export function VenderWizard({ userEmail, perfilNome, perfilTelefone, initialReq
   const [previewDocumento, setPreviewDocumento] = useState<string | null>(null);
   const [enviandoDocumento, setEnviandoDocumento] = useState(false);
   const [erroDocumento, setErroDocumento] = useState<string | null>(null);
+
+  const [excluindo, setExcluindo] = useState(false);
+  const [erroExclusao, setErroExclusao] = useState<string | null>(null);
+  // Mesma regra do servidor (excluirSolicitacao): só antes do aparelho sair da mão do cliente.
+  const podeExcluir =
+    !!row && row.status !== "concluido" && (!row.process_stage || row.process_stage === "awaiting_shipment");
 
   // Restaura um rascunho salvo antes de mandar pro login (só quando não há
   // nenhuma solicitação já registrada no banco).
@@ -452,6 +459,34 @@ export function VenderWizard({ userEmail, perfilNome, perfilTelefone, initialReq
       router.refresh();
     } finally {
       setSalvandoRecebimento(false);
+    }
+  }
+
+  async function handleExcluir() {
+    if (!row) return;
+    const confirmou = window.confirm(
+      "Excluir esta avaliação e seus dados (contrato, foto do documento e forma de recebimento)? Essa ação não pode ser desfeita."
+    );
+    if (!confirmou) return;
+    setErroExclusao(null);
+    setExcluindo(true);
+    try {
+      const resultado = await excluirSolicitacao(row.id);
+      if (resultado.error) {
+        setErroExclusao(resultado.error);
+        setExcluindo(false);
+        return;
+      }
+      try {
+        localStorage.removeItem(DRAFT_KEY);
+      } catch {
+        // ok ignorar
+      }
+      // Recarrega do zero pra limpar também o estado local do formulário.
+      window.location.href = "/vender/formulario";
+    } catch {
+      setErroExclusao("Não foi possível excluir seus dados agora. Tente novamente.");
+      setExcluindo(false);
     }
   }
 
@@ -1101,6 +1136,27 @@ export function VenderWizard({ userEmail, perfilNome, perfilTelefone, initialReq
               </div>
             )}
           </div>
+        </div>
+      )}
+
+      {podeExcluir && (
+        <div className="mt-8 rounded-2xl border border-border bg-surface p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div>
+            <p className="text-sm font-semibold text-foreground">Quer refazer a avaliação?</p>
+            <p className="text-xs text-muted mt-1">
+              Exclua esta solicitação e seus dados da plataforma (contrato, foto do documento e forma de recebimento) para
+              começar uma nova avaliação.
+            </p>
+            {erroExclusao && <p className="mt-2 text-sm text-red-600">{erroExclusao}</p>}
+          </div>
+          <button
+            type="button"
+            disabled={excluindo}
+            onClick={handleExcluir}
+            className="shrink-0 inline-flex h-10 items-center justify-center rounded-full border border-red-200 px-5 text-sm font-semibold text-red-600 hover:bg-red-50 disabled:opacity-50 transition-colors"
+          >
+            {excluindo ? "Excluindo…" : "Excluir meus dados"}
+          </button>
         </div>
       )}
     </div>

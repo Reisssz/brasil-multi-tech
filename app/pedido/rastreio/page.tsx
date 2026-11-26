@@ -3,6 +3,7 @@
 import { Suspense, useCallback, useEffect, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import { formatBRL } from "@/lib/pricing";
+import { SITE } from "@/lib/config";
 
 const STAGES = [
   { key: "created", label: "Pedido realizado" },
@@ -19,7 +20,7 @@ type Pedido = {
   total: number;
   metodo_pagamento: string | null;
   items: Array<{ nome: string; cor?: string | null; armazenamento?: number | null; quantidade: number; precoUnitarioCents: number; imagem?: string | null }>;
-  endereco_entrega: { nome?: string; cep?: string; street?: string; numero?: string; complemento?: string; bairro?: string; city?: string; state?: string; frete_nome?: string; frete_prazo_dias?: number } | null;
+  endereco_entrega: { nome?: string; cep?: string; street?: string; numero?: string; complemento?: string; bairro?: string; city?: string; state?: string; frete_nome?: string; frete_prazo_dias?: number; retirada_loja?: boolean } | null;
   created_at: string;
 };
 
@@ -212,6 +213,17 @@ function TrackingContent() {
 
           <div className="border-t border-border pt-4 text-sm">
             <h3 className="font-semibold text-foreground mb-2">Entrega</h3>
+            {endereco?.retirada_loja ? (
+              <>
+                <p className="text-muted">
+                  {endereco.nome ? `${endereco.nome} · ` : ""}Retirada grátis na loja — {SITE.address.line1}, {SITE.address.line2}
+                </p>
+                <p className="text-xs text-muted mt-1">
+                  Avisaremos pelo WhatsApp quando estiver pronto. Leve um documento com foto e o número do pedido.
+                </p>
+              </>
+            ) : (
+            <>
             <p className="text-muted">
               {endereco?.nome ? `${endereco.nome} · ` : ""}
               {[endereco?.street, endereco?.numero, endereco?.complemento, endereco?.bairro].filter(Boolean).join(", ") || "Endereço não registrado"}
@@ -222,6 +234,8 @@ function TrackingContent() {
               <p className="text-xs text-muted mt-1">
                 {endereco.frete_nome}{endereco.frete_prazo_dias ? ` · prazo estimado de ${endereco.frete_prazo_dias} dias úteis` : ""}
               </p>
+            )}
+            </>
             )}
           </div>
 

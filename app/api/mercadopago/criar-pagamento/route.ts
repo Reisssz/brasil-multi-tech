@@ -6,6 +6,7 @@ import { CartItem } from "@/lib/types";
 import { formatBRL } from "@/lib/pricing";
 import { getConfiguracaoParcelamento } from "@/lib/data/pricing-settings";
 import { cotarFreteDoCarrinho, FRETE_FIXO_ID, SERVICO_ETIQUETA_FRETE_FIXO } from "@/lib/shipping/cotacao";
+import type { ItemParaFrete } from "@/lib/melhor-envio/client";
 
 interface CriarPagamentoBody {
   items: CartItem[];
@@ -13,9 +14,10 @@ interface CriarPagamentoBody {
   customerName: string;
   cpf: string;
   phone: string;
-  address: { cep: string; street: string; numero: string; complemento?: string; city: string; state: string };
+  address?: { cep: string; street: string; numero: string; complemento?: string; city: string; state: string };
   // Só o servicoId é aproveitado: nome, prazo e valor vêm da cotação refeita no servidor.
   frete?: { servicoId: number };
+  retiradaNaLoja?: boolean;
 }
 
 type VarianteBanco = {
@@ -68,7 +70,7 @@ async function resolverItens(supabase: ReturnType<typeof createAdminClient>, ite
 export async function POST(request: NextRequest) {
   const body = (await request.json().catch(() => null)) as CriarPagamentoBody | null;
 
-  if (!body?.items?.length || !body.customerName || !body.address?.cep) {
+  if (!body?.items?.length || !body.customerName || (body.retiradaNaLoja !== true && !body.address?.cep)) {
     return NextResponse.json({ error: "Dados incompletos." }, { status: 400 });
   }
 
@@ -121,27 +123,44 @@ export async function POST(request: NextRequest) {
     (soma, { variante, item }) => soma + variante!.price_cents * item.quantity,
     0
   );
-  // O frete é recotado aqui (fixo por região ou Melhor Envio) e o cliente só escolhe
-  // entre as opções devolvidas — o valor enviado pelo navegador nunca é usado.
-  if (typeof body.frete?.servicoId !== "number") {
-    return NextResponse.json({ error: "Escolha uma opção de frete para continuar." }, { status: 400 });
-  }
+  const retiradaNaLoja = body.retiradaNaLoja === true;
+  let freteCents = 0;
+  let freteNome = "Retirada na loja";
+  let medidas: ItemParaFrete[] | null = null;
+  let dadosEntrega: Record<string, unknown> = { retirada_loja: true, frete_nome: freteNome, frete_cents: 0 };
 
-  const cotacao = await cotarFreteDoCarrinho(body.address.cep, body.items);
-  if (!cotacao.ok) {
-    return NextResponse.json({ error: cotacao.error }, { status: cotacao.status });
-  }
+  if (!retiradaNaLoja) {
+    // O frete é recotado aqui (fixo por região ou Melhor Envio) e o cliente só escolhe
+    // entre as opções devolvidas — o valor enviado pelo navegador nunca é usado.
+    if (typeof body.frete?.servicoId !== "number") {
+      return NextResponse.json({ error: "Escolha uma opção de frete para continuar." }, { status: 400 });
+    }
 
-  const freteEscolhido = cotacao.opcoes.find((o) => o.id === body.frete!.servicoId);
-  if (!freteEscolhido) {
-    return NextResponse.json(
-      { error: "A opção de frete escolhida não está mais disponível. Volte à entrega e calcule o frete novamente." },
-      { status: 409 }
-    );
-  }
+    const cotacao = await cotarFreteDoCarrinho(body.address!.cep, body.items);
+    if (!cotacao.ok) {
+      return NextResponse.json({ error: cotacao.error }, { status: cotacao.status });
+    }
 
-  const freteCents = freteEscolhido.precoComDescontoCents;
-  const freteNome = freteEscolhido.fixo ? freteEscolhido.nome : `${freteEscolhido.transportadora} — ${freteEscolhido.nome}`;
+    const freteEscolhido = cotacao.opcoes.find((o) => o.id === body.frete!.servicoId);
+    if (!freteEscolhido) {
+      return NextResponse.json(
+        { error: "A opção de frete escolhida não está mais disponível. Volte à entrega e calcule o frete novamente." },
+        { status: 409 }
+      );
+    }
+
+    freteCents = freteEscolhido.precoComDescontoCents;
+    freteNome = freteEscolhido.fixo ? freteEscolhido.nome : `${freteEscolhido.transportadora} — ${freteEscolhido.nome}`;
+    medidas = cotacao.itens;
+    dadosEntrega = {
+      ...body.address,
+      frete_nome: freteNome,
+      frete_servico_id: freteEscolhido.id === FRETE_FIXO_ID ? SERVICO_ETIQUETA_FRETE_FIXO : freteEscolhido.id,
+      frete_prazo_dias: freteEscolhido.prazoDias,
+      frete_fixo: Boolean(freteEscolhido.fixo),
+      frete_cents: freteCents,
+    };
+  }
 
   // A preferência usa o valor-base dos itens e do frete; as condições de
   // parcelas e juros são aplicadas pelo Mercado Pago conforme a conta.
@@ -159,10 +178,14 @@ export async function POST(request: NextRequest) {
     precoUnitarioCents: variante!.price_cents,
     imagem: variante!.photos?.[0] ?? null,
     // Mesmas medidas da cotação, para a etiqueta sair com o valor cotado.
-    larguraCm: cotacao.itens[indice].larguraCm,
-    alturaCm: cotacao.itens[indice].alturaCm,
-    comprimentoCm: cotacao.itens[indice].comprimentoCm,
-    pesoKg: cotacao.itens[indice].pesoKg,
+    ...(medidas
+      ? {
+          larguraCm: medidas[indice].larguraCm,
+          alturaCm: medidas[indice].alturaCm,
+          comprimentoCm: medidas[indice].comprimentoCm,
+          pesoKg: medidas[indice].pesoKg,
+        }
+      : {}),
   }));
 
   const { data: pedido, error: erroPedido } = await supabase
@@ -177,15 +200,10 @@ export async function POST(request: NextRequest) {
       metodo_pagamento: body.paymentMethod,
       items: itemsSnapshot,
       endereco_entrega: {
-        ...body.address,
+        ...dadosEntrega,
         nome: body.customerName,
         documento: body.cpf,
         telefone: body.phone,
-        frete_nome: freteNome,
-        frete_servico_id: freteEscolhido.id === FRETE_FIXO_ID ? SERVICO_ETIQUETA_FRETE_FIXO : freteEscolhido.id,
-        frete_prazo_dias: freteEscolhido.prazoDias,
-        frete_fixo: Boolean(freteEscolhido.fixo),
-        frete_cents: freteCents,
       },
     })
     .select("id")

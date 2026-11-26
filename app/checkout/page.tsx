@@ -8,6 +8,7 @@ import { formatBRL } from "@/lib/pricing";
 import { useParcelamentoConfig } from "@/components/providers/ParcelamentoConfigProvider";
 import { PaymentMethod } from "@/lib/orders";
 import { CheckoutComboSuggestions } from "@/components/checkout/CheckoutComboSuggestions";
+import { SITE } from "@/lib/config";
 
 type Step = 1 | 2 | 3;
 
@@ -40,6 +41,7 @@ export default function CheckoutPage() {
   const [city, setCity] = useState("");
   const [stateUf, setStateUf] = useState("");
 
+  const [retiradaNaLoja, setRetiradaNaLoja] = useState(false);
   const [opcoesFrete, setOpcoesFrete] = useState<OpcaoFrete[]>([]);
   const [freteSelecionado, setFreteSelecionado] = useState<OpcaoFrete | null>(null);
   const [calculandoFrete, setCalculandoFrete] = useState(false);
@@ -60,7 +62,8 @@ export default function CheckoutPage() {
     city.trim().length > 1 &&
     stateUf.trim().length === 2;
 
-  const freteCents = freteSelecionado?.precoComDescontoCents ?? 0;
+  const entregaValida = retiradaNaLoja || (enderecoValid && freteSelecionado !== null);
+  const freteCents = retiradaNaLoja ? 0 : (freteSelecionado?.precoComDescontoCents ?? 0);
   const totalFinal = totalCents + freteCents;
 
   if (items.length === 0 && !submitting) {
@@ -143,7 +146,7 @@ export default function CheckoutPage() {
   }
 
   async function handleFinish() {
-    if (!freteSelecionado) {
+    if (!retiradaNaLoja && !freteSelecionado) {
       setErroSubmit("Volte à etapa de entrega e escolha uma opção de frete.");
       return;
     }
@@ -161,8 +164,12 @@ export default function CheckoutPage() {
           customerName,
           cpf,
           phone,
-          address: { cep, street, numero, complemento, city, state: stateUf },
-          frete: { servicoId: freteSelecionado.id },
+          ...(retiradaNaLoja
+            ? { retiradaNaLoja: true }
+            : {
+                address: { cep, street, numero, complemento, city, state: stateUf },
+                frete: { servicoId: freteSelecionado!.id },
+              }),
         }),
       });
 
@@ -261,6 +268,49 @@ export default function CheckoutPage() {
 
                     {s.id === 2 && (
                       <>
+                        <div className="grid sm:grid-cols-2 gap-2">
+                          {(
+                            [
+                              { retirada: false, label: "Receber em casa", hint: "calcule o frete pelo CEP" },
+                              { retirada: true, label: "Retirar na loja", hint: "Grátis · Belém/PA" },
+                            ]
+                          ).map((m) => (
+                            <label
+                              key={m.label}
+                              className={`flex items-center gap-3 rounded-lg border px-4 py-3 cursor-pointer transition-colors ${
+                                retiradaNaLoja === m.retirada ? "border-brand bg-brand-light" : "border-border"
+                              }`}
+                            >
+                              <input
+                                type="radio"
+                                name="modoEntrega"
+                                checked={retiradaNaLoja === m.retirada}
+                                onChange={() => setRetiradaNaLoja(m.retirada)}
+                                className="accent-[color:var(--brand)]"
+                              />
+                              <span className="flex flex-col">
+                                <span className="text-sm font-semibold text-foreground">{m.label}</span>
+                                <span className={`text-xs ${m.retirada ? "text-success font-medium" : "text-muted"}`}>{m.hint}</span>
+                              </span>
+                            </label>
+                          ))}
+                        </div>
+
+                        {retiradaNaLoja ? (
+                          <div className="rounded-lg bg-[#f7f8fa] px-4 py-3 text-sm">
+                            <p className="font-semibold text-foreground">Retirada grátis na loja</p>
+                            <p className="mt-1 text-muted">
+                              {SITE.address.line1}
+                              <br />
+                              {SITE.address.line2}
+                            </p>
+                            <p className="mt-2 text-xs text-muted">
+                              Avisaremos pelo WhatsApp quando o pedido estiver pronto. Leve um documento com foto e o número do
+                              pedido na hora da retirada.
+                            </p>
+                          </div>
+                        ) : (
+                        <>
                         <input
                           value={cep}
                           onChange={(e) => {
@@ -366,9 +416,11 @@ export default function CheckoutPage() {
                             ))}
                           </div>
                         )}
+                        </>
+                        )}
 
                         <button
-                          disabled={!enderecoValid || !freteSelecionado}
+                          disabled={!entregaValida}
                           onClick={() => setStep(3)}
                           className="mt-1 inline-flex items-center justify-center rounded-full bg-brand hover:bg-brand-dark disabled:opacity-40 text-brand-foreground font-semibold h-11 text-sm w-fit px-6 transition-colors"
                         >
@@ -451,7 +503,12 @@ export default function CheckoutPage() {
               </div>
             );
           })}
-          {freteSelecionado && (
+          {retiradaNaLoja ? (
+            <div className="flex justify-between text-sm text-muted">
+              <span>Retirada na loja</span>
+              <span className="tabular-nums text-success font-medium">Grátis</span>
+            </div>
+          ) : freteSelecionado && (
             <div className="flex justify-between text-sm text-muted">
               <span>Frete — {freteSelecionado.nome}</span>
               <span className={`tabular-nums ${freteSelecionado.precoComDescontoCents === 0 ? "text-success font-medium" : ""}`}>

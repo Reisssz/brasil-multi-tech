@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { formatBRL } from "@/lib/pricing";
+import { SITE } from "@/lib/config";
 
 type OpcaoFrete = {
   id: number;
@@ -76,6 +77,18 @@ export function ShippingEstimator({ items }: { items: ItemParaCalculo[] }) {
           <span className="font-semibold text-brand-dark underline underline-offset-2">Consultar entrega</span>
         </span>
       </button>
+
+      <p className="mt-2 flex items-center gap-2.5 text-sm text-foreground">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" className="text-muted shrink-0">
+          <path d="M4 10v10h16V10" />
+          <path d="M3 10l2-6h14l2 6H3z" />
+          <path d="M10 20v-5h4v5" />
+        </svg>
+        <span>
+          Retire na loja — <span className="font-semibold text-success">Grátis</span>{" "}
+          <span className="text-muted">({SITE.address.city}/{SITE.address.state})</span>
+        </span>
+      </p>
 
       {aberto && (
         <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/40 px-0 sm:px-4" onClick={() => setAberto(false)}>
