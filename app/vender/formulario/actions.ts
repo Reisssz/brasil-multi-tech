@@ -6,8 +6,8 @@ import { revalidatePath } from "next/cache";
 import { buildCatalogo, calcularOfertas, type OfferType, type RespostasEstimativa } from "@/lib/trade-in/pricing";
 import { enviarEmailInstrucoesEnvio } from "@/lib/email/vender-instrucoes-envio";
 import { enviarEmailContrato } from "@/lib/email/vender-contrato";
-import { escaparHtml, notificarAdmins } from "@/lib/notificacoes/telegram";
-import { formatBRL } from "@/lib/pricing";
+import { notificarAdmins } from "@/lib/notificacoes/telegram";
+import { mensagemAvaliacao } from "@/lib/notificacoes/mensagens";
 
 type EnviarSolicitacaoInput = RespostasEstimativa & {
   category: string;
@@ -110,16 +110,24 @@ export async function enviarSolicitacao(
     return { error: "Não foi possível enviar sua solicitação. Tente novamente." };
   }
 
-  const aparelho = `${input.brand} ${input.model}${input.storageGb ? ` ${input.storageGb}GB` : ""}${input.color ? ` · ${input.color}` : ""}`;
-  await notificarAdmins(
-    [
-      "📱 <b>Nova avaliação de aparelho</b>",
-      escaparHtml(aparelho),
-      `Valor ofertado: <b>${formatBRL(valorEscolhidoCents)}</b>`,
-      `Cliente: ${escaparHtml(input.contactName)} · ${escaparHtml(input.contactPhone)}`,
-      `<a href="${process.env.NEXT_PUBLIC_SITE_URL}/admin/vender">Abrir no painel</a>`,
-    ].join("\n")
-  );
+  const avaliacao = mensagemAvaliacao({
+    aparelho: `${input.brand} ${input.model}${input.storageGb ? ` ${input.storageGb}GB` : ""}${input.color ? ` · ${input.color}` : ""}`,
+    valorCents: valorEscolhidoCents,
+    clienteNome: input.contactName,
+    clienteTelefone: input.contactPhone,
+    temNotaFiscal: input.hasInvoice === true,
+    temCaixa: input.includesBox === true,
+    avisos: [
+      input.telaDanificada && "Tela danificada",
+      input.traseiraLateralDanificada && "Traseira/lateral danificada",
+      input.marcasDeUso === "visiveis" && "Marcas de uso visíveis",
+      input.cameraComProblema && "Câmera com problema",
+      !input.biometriaFunciona && "Biometria não funciona",
+      input.pecaNaoGenuina && "Peça não original",
+      input.saudeBateria === "inferior_80" && "Bateria abaixo de 80%",
+    ].filter((aviso): aviso is string => Boolean(aviso)),
+  });
+  await notificarAdmins(avaliacao.html, avaliacao.teclado);
 
   revalidatePath("/vender/formulario");
   return { id: data.id };

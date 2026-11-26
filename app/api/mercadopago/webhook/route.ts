@@ -3,8 +3,9 @@ import crypto from "node:crypto";
 import { mpPayment } from "@/lib/mercadopago/client";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { enviarEmailPedidoConfirmado } from "@/lib/email/pedido-confirmado";
-import { escaparHtml, notificarAdmins } from "@/lib/notificacoes/telegram";
-import { formatBRL } from "@/lib/pricing";
+import { notificarAdmins } from "@/lib/notificacoes/telegram";
+import { botoesPedido, mensagemPedidoPago } from "@/lib/notificacoes/mensagens";
+import { pedidoParaNotificacao } from "@/lib/notificacoes/dados";
 
 /**
  * Confirma pagamentos de verdade. O Mercado Pago chama esta URL sempre que
@@ -134,7 +135,7 @@ export async function POST(request: NextRequest) {
       .update(camposAtualizacao)
       .eq("id", orderId)
       .neq("status", "paid")
-      .select("user_id, items, endereco_entrega")
+      .select("user_id, status, total, metodo_pagamento, items, endereco_entrega")
       .maybeSingle();
 
     if (pedidoAtualizado) {
@@ -154,22 +155,8 @@ export async function POST(request: NextRequest) {
         metadata: { pedidoId: orderId, valor: pagamento.transaction_amount },
       });
 
-      const entrega = pedidoAtualizado.endereco_entrega as {
-        nome?: string;
-        telefone?: string;
-        frete_nome?: string;
-        retirada_loja?: boolean;
-      } | null;
-      await notificarAdmins(
-        [
-          `🛒 <b>Novo pedido pago #${orderId.slice(0, 8)}</b>`,
-          `Total: <b>${formatBRL(Math.round((pagamento.transaction_amount ?? 0) * 100))}</b>`,
-          ...itens.map((item) => `• ${item.quantidade}x ${escaparHtml(item.nome)}${item.cor ? ` (${escaparHtml(item.cor)})` : ""}`),
-          `Entrega: ${entrega?.retirada_loja ? "<b>Retirada na loja</b>" : escaparHtml(entrega?.frete_nome ?? "—")}`,
-          `Cliente: ${escaparHtml(entrega?.nome ?? "—")}${entrega?.telefone ? ` · ${escaparHtml(entrega.telefone)}` : ""}`,
-          `<a href="${process.env.NEXT_PUBLIC_SITE_URL}/admin/pedidos/${orderId}">Abrir no painel</a>`,
-        ].join("\n")
-      );
+      const notificacao = pedidoParaNotificacao({ ...pedidoAtualizado, id: orderId });
+      await notificarAdmins(mensagemPedidoPago(notificacao), botoesPedido(notificacao));
 
       // E-mail de confirmação com o número do pedido e botão de rastreio.
       // Best-effort: uma falha aqui não pode derrubar o webhook, o pedido

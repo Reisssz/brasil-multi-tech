@@ -7,7 +7,8 @@ import { formatBRL } from "@/lib/pricing";
 import { getConfiguracaoParcelamento } from "@/lib/data/pricing-settings";
 import { cotarFreteDoCarrinho, FRETE_FIXO_ID, SERVICO_ETIQUETA_FRETE_FIXO } from "@/lib/shipping/cotacao";
 import type { ItemParaFrete } from "@/lib/melhor-envio/client";
-import { escaparHtml, notificarAdmins } from "@/lib/notificacoes/telegram";
+import { notificarAdmins } from "@/lib/notificacoes/telegram";
+import { botoesPedido, mensagemNovoPedido, type PedidoNotificacao } from "@/lib/notificacoes/mensagens";
 
 interface CriarPagamentoBody {
   items: CartItem[];
@@ -221,17 +222,20 @@ export async function POST(request: NextRequest) {
     metadata: { pedidoId: pedido.id, totalCents },
   });
 
-  const rotuloPagamento = { pix: "Pix", boleto: "Boleto", cartao: "Cartão" }[body.paymentMethod] ?? body.paymentMethod;
-  await notificarAdmins(
-    [
-      `🧾 <b>Novo pedido #${pedido.id.slice(0, 8)}</b> — aguardando pagamento`,
-      `Total: <b>${formatBRL(totalCents)}</b> · ${escaparHtml(rotuloPagamento)}`,
-      ...itemsSnapshot.map((item) => `• ${item.quantidade}x ${escaparHtml(item.nome)}${item.cor ? ` (${escaparHtml(item.cor)})` : ""}`),
-      `Entrega: ${retiradaNaLoja ? "<b>Retirada na loja</b>" : escaparHtml(freteNome)}`,
-      `Cliente: ${escaparHtml(body.customerName)}${body.phone ? ` · ${escaparHtml(body.phone)}` : ""}`,
-      `<a href="${process.env.NEXT_PUBLIC_SITE_URL}/admin/pedidos/${pedido.id}">Abrir no painel</a>`,
-    ].join("\n")
-  );
+  const notificacao: PedidoNotificacao = {
+    id: pedido.id,
+    status: "pending",
+    totalCents,
+    metodo: body.paymentMethod,
+    itens: itemsSnapshot.map((item) => ({ nome: item.nome, quantidade: item.quantidade, cor: item.cor })),
+    retirada: retiradaNaLoja,
+    freteNome,
+    cidade: body.address?.city,
+    uf: body.address?.state,
+    clienteNome: body.customerName,
+    clienteTelefone: body.phone,
+  };
+  await notificarAdmins(mensagemNovoPedido(notificacao), botoesPedido(notificacao));
 
   const siteUrl = process.env.NEXT_PUBLIC_SITE_URL!;
   const accessToken = process.env.MERCADOPAGO_ACCESS_TOKEN ?? "";
