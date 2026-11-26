@@ -4,9 +4,12 @@ import { escaparHtml, notificarAdmins } from "@/lib/notificacoes/telegram";
 
 /** Checa a página inicial e o banco e manda o resultado no Telegram (chamado pelo agendador). */
 export async function GET(request: Request) {
-  const secret = process.env.CRON_SECRET;
-  if (!secret || request.headers.get("authorization") !== `Bearer ${secret}`) {
-    return NextResponse.json({ error: "unauthorized" }, { status: 401 });
+  const secret = process.env.CRON_SECRET?.trim();
+  if (!secret) {
+    return NextResponse.json({ error: "unauthorized", motivo: "CRON_SECRET não configurada no servidor" }, { status: 401 });
+  }
+  if (request.headers.get("authorization") !== `Bearer ${secret}`) {
+    return NextResponse.json({ error: "unauthorized", motivo: "chave diferente da configurada no servidor" }, { status: 401 });
   }
 
   const siteUrl = process.env.NEXT_PUBLIC_SITE_URL!;
